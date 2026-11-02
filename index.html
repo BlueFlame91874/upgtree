@@ -392,11 +392,11 @@
             <div class="flex items-center gap-2.5 text-amber-400 border-b border-zinc-800 pb-2.5">
                 <i data-lucide="refresh-cw" class="w-5 h-5"></i><h2 id="reset-modal-title" class="font-bold text-sm uppercase tracking-wider">Execute Reset Layer</h2>
             </div>
-            <p id="reset-modal-desc" class="text-xs text-zinc-300 leading-relaxed">Resetting will wipe lower tier node levels to grant prestige currency!</p>
+            <p id="reset-modal-desc" class="text-xs text-zinc-300 leading-relaxed">Resetting grants prestige currency while preserving all currencies and purchased upgrade levels.</p>
             <div class="bg-zinc-950 p-3 border border-zinc-800 text-xs space-y-1">
                 <div class="flex justify-between text-zinc-400"><span>Gain:</span><span id="reset-modal-gain" class="font-bold text-amber-400">+0 Currency</span></div>
-                <div class="flex justify-between text-zinc-500 text-[10px]"><span>Resetting Nodes:</span><span id="reset-modal-coords" class="truncate max-w-[160px]">All tier nodes</span></div>
-                <div class="flex justify-between text-zinc-500 text-[10px]"><span>Resetting Currencies:</span><span id="reset-modal-currencies" class="truncate max-w-[140px]"> None </span></div>
+                <div class="flex justify-between text-zinc-500 text-[10px]"><span>Upgrade levels kept:</span><span id="reset-modal-coords">All</span></div>
+                <div class="flex justify-between text-zinc-500 text-[10px]"><span>Currencies kept:</span><span id="reset-modal-currencies">All</span></div>
             </div>
             <div class="flex items-center justify-between pt-1">
                 <label class="flex items-center gap-2 text-[10px] text-zinc-400 cursor-pointer hover:text-zinc-300 transition">
@@ -941,9 +941,9 @@ function enterChallenge(nodeId) {
         playSound('fail');
         return false;
     }
+    // Challenge entry preserves existing currency and upgrade progress.
     gameState.activeChallenge = nodeId;
-applyChallengeReset(node);
-    //showToast('Entered "' + node.name + '" challenge!');
+//showToast('Entered "' + node.name + '" challenge!');
     playSound('reset');
     updateChallengeOverlay();
     clearCaches(true);
@@ -951,37 +951,7 @@ applyChallengeReset(node);
     saveGame();
     return true;
 }
-// Applies the same reset that a challenge uses on entry AND exit.
-// Currencies = goal currencies + node.resetCurrencies.
-// Node levels = node.resettedCoords (optional — same shape as a reset node).
-function applyChallengeReset(node) {
-    // 1. Zero the challenge's currencies
-    const currenciesToZero = new Set();
-    if (node.goals)            for (const g of node.goals)          currenciesToZero.add(g.currency);
-    if (node.resetCurrencies)  for (const c of node.resetCurrencies) currenciesToZero.add(c);
-    for (const c of currenciesToZero) gameState.currencies[c] = 0;
-
-    // 2. Zero the challenge's node levels, if it defines any
-    if (node.resettedCoords && node.resettedCoords.length) {
-        resetNodeLevels({ resettedCoords: node.resettedCoords, resetCurrencies: [] });
-    }
-    
-    // Clear upgrade times for reset nodes too
-    if (node.resettedCoords) {
-        for (const coord of node.resettedCoords) {
-            if (typeof coord === 'string' && gameState.upgradeTimes) {
-                delete gameState.upgradeTimes[coord];
-            } else if (Array.isArray(coord) && coord.length === 2) {
-                const targetNode = COORD_MAP.get(`${coord[0]},${coord[1]}`);
-                if (targetNode && gameState.upgradeTimes) {
-                    delete gameState.upgradeTimes[targetNode.id];
-                }
-            }
-        }
-    }
-}
-
-// Leave a challenge: just grant completion reward, no restore (currencies stay consumed like a reset)
+// Leave a challenge without removing currencies or upgrade progress.
 function leaveChallenge(completed) {
     if (!gameState.activeChallenge) return false;
     const nodeId = gameState.activeChallenge;
@@ -992,7 +962,6 @@ function leaveChallenge(completed) {
         clearCaches(true);
         return false;
     }
-    // No restore — currencies stay at what they are (permanently consumed like a reset)
     if (completed && node.rewards) {
         gameState.challengeCompletions[nodeId] = (gameState.challengeCompletions[nodeId] || 0) + 1;
         // Re-index challenge reward effects since completion count changed
@@ -1003,7 +972,6 @@ function leaveChallenge(completed) {
         showToast('Left "' + node.name + '" challenge');
         playSound('buy');
     }
-    applyChallengeReset(node);          // ← new: wipe the same currencies/nodes on exit
     gameState.activeChallenge = null;
     updateChallengeOverlay();
     clearCaches(true);
@@ -3864,7 +3832,7 @@ function buyUpgrade(nodeId, isAutomated = false, isFree = false) {
                 }
             }
             if (bought > 0) {
-                if (!isFree) gameState.currencies[node.costCurrency] -= totalCost;
+                // Keep the cost check above, but do not spend currency on purchases.
                 const oldLevel = currentLvl,
                     newLevel = currentLvl + bought;
                 gameState.levels[node.id] = newLevel;
@@ -4112,47 +4080,6 @@ function addCurrencyToOrder(currKey) {
         // ==================== UI RENDERING ====================
         const currencyBarCache = new Map();
         
-        function getResettedCoordsList(node) {
-            const list = node.resettedCoords || [];
-            const result = [];
-            for (const item of list) {
-                if (typeof item === 'string') {
-                    if (NODE_MAP.has(item)) {
-                        const targetNode = NODE_MAP.get(item);
-                        result.push({ type: 'id', id: item, coords: targetNode.coords });
-                    } else {
-                        for (const [id, node] of NODE_MAP) {
-                            if (id.startsWith(item)) {
-                                result.push({ type: 'id', id: id, coords: node.coords });
-                            }
-                        }
-                    }
-                } else if (Array.isArray(item) && item.length === 2 && typeof item[0] === 'number' && typeof item[1] === 'number') {
-                    const targetNode = COORD_MAP.get(`${item[0]},${item[1]}`);
-                    if (targetNode) result.push({ type: 'coord', coords: item, id: targetNode.id });
-                    else result.push({ type: 'coord', coords: item, id: null });
-                }
-            }
-            return result;
-        }
-
-        function resetNodeLevels(node) {
-            const list = getResettedCoordsList(node);
-            const resetIds = new Set();
-            for (const entry of list) { if (entry.id) { resetIds.add(entry.id);
-                    gameState.levels[entry.id] = 0;
-                    // Also clear the upgrade timer for reset nodes
-                    if (gameState.upgradeTimes) delete gameState.upgradeTimes[entry.id];
-                } }
-            if (node.resetCurrencies && Array.isArray(node.resetCurrencies)) { for (const curr of node.resetCurrencies)
-                    gameState.currencies[curr] = 0; }
-            for (const sid in stepAnimations) { cancelAnimationFrame(stepAnimations[sid].rafId);
-                delete stepAnimations[sid]; }
-            for (const rid of resetIds) { if (levelAnimations[rid]) delete levelAnimations[rid]; if (displayLevels[
-                    rid] !== undefined) displayLevels[rid] = 0; }
-            cacheDirty = true;
-            return resetIds;
-        }
         // ==================== CURRENCY BAR ====================
         let _lastRenderedBarOrder = '';
 let _lastRenderedBarHidden = '';
@@ -4366,13 +4293,8 @@ function renderCurrencyBar() {
             if (gameState.skipResetConfirm && gameState.skipResetConfirm[node.id]) { executeReset(node); return; }
             activeResetNode = node;
             document.getElementById('reset-modal-title').textContent = `EXECUTE ${node.name}`;
-            document.getElementById('reset-modal-desc').textContent = node.desc;
+            document.getElementById('reset-modal-desc').textContent = `${node.desc} All currencies and purchased upgrade levels are preserved.`;
             document.getElementById('reset-modal-gain').textContent = `+${formatNum(getEffectiveResetGain(node))} ${node.targetCurrency}`;
-            const coordList = getResettedCoordsList(node);
-            const coordStr = coordList.map(e => e.id || `(${e.coords[0]},${e.coords[1]})`).join(', ');
-            document.getElementById('reset-modal-coords').textContent = coordStr || 'None';
-            const currList = node.resetCurrencies || ['P'];
-            document.getElementById('reset-modal-currencies').textContent = currList.join(', ') || 'None';
             document.getElementById('reset-skip-check').checked = false;
             document.getElementById('reset-modal').classList.remove('hidden');
         }
@@ -4385,6 +4307,7 @@ function renderCurrencyBar() {
         document.getElementById('reset-modal').classList.add('hidden'); return; }
     // Save BEFORE reset in case something goes wrong
     try { saveGame(); } catch(e) {}
+    // Grant the reset reward without wiping currencies or upgrade levels.
     gameState.currencies[node.targetCurrency] = (gameState.currencies[node.targetCurrency] || 0) + gain;
     if (!gameState.discoveredCurrencies.includes(node.targetCurrency)) { 
         gameState.discoveredCurrencies.push(node.targetCurrency);
@@ -4394,7 +4317,6 @@ function renderCurrencyBar() {
         // Un-hide when currency is earned from a reset, but only if user didn't manually hide it
         gameState.hiddenCurrencies = gameState.hiddenCurrencies.filter(k => k !== node.targetCurrency);
     }
-    resetNodeLevels(node);
     needsNodeUpdate = true;
     clearCaches(true);
     playSound('reset');
@@ -4403,7 +4325,7 @@ function renderCurrencyBar() {
             activeResetNode = null;
             requestCanvasRedraw();
             } catch(e) { console.warn('executeReset error:', e); document.getElementById('reset-modal').classList.add('hidden'); activeResetNode = null; }
-            // Force bar rebuild after reset (currencies that went to 0 need to reappear)
+            // Refresh the bar after adding the reset reward.
     _lastRenderedBarOrder = '';
     _lastBarValues = {};
     renderCurrencyBar();
